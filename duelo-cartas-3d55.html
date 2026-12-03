@@ -1,0 +1,1037 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Duelo de Cartas 3D</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', sans-serif; }
+    #canvas { display: block; }
+    #ui {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 40px;
+      z-index: 10;
+      color: #eee;
+      text-shadow: 0 2px 8px #000;
+    }
+    .player-info {
+      text-align: center;
+      background: rgba(0,0,0,0.6);
+      padding: 12px 24px;
+      border-radius: 12px;
+      border: 2px solid #444;
+    }
+    .player-info.active { border-color: #ffd700; box-shadow: 0 0 20px #ffd70088; }
+    .player-name { font-size: 14px; color: #aaa; text-transform: uppercase; letter-spacing: 1px; }
+    .player-hp { font-size: 28px; font-weight: bold; color: #ff4444; }
+    .player-hp .max { color: #666; font-size: 18px; }
+    #log {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.8);
+      padding: 10px 30px;
+      border-radius: 8px;
+      border: 1px solid #444;
+      color: #ddd;
+      font-size: 14px;
+      min-width: 300px;
+      text-align: center;
+      max-height: 150px;
+      overflow-y: auto;
+    }
+    #controls {
+      position: fixed;
+      bottom: 80px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 12px;
+      z-index: 10;
+    }
+    button {
+      padding: 10px 24px;
+      font-size: 14px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: all 0.2s;
+      background: #2a2a4a;
+      color: #eee;
+      border: 1px solid #444;
+    }
+    button:hover:not(:disabled) { background: #3a3a6a; transform: translateY(-2px); box-shadow: 0 4px 12px #0008; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.primary { background: #c0392b; border-color: #e74c3c; }
+    button.primary:hover:not(:disabled) { background: #e74c3c; }
+    .card-slot {
+      position: fixed;
+      bottom: 140px;
+      width: 100px;
+      height: 150px;
+      border: 2px dashed #444;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #666;
+      font-size: 12px;
+      pointer-events: none;
+    }
+    #slot-player { left: 50%; transform: translateX(-220px); }
+    #slot-enemy { left: 50%; transform: translateX(120px); }
+    .vs-text {
+      position: fixed;
+      bottom: 180px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: #ffd700;
+      font-size: 24px;
+      font-weight: bold;
+      text-shadow: 0 0 10px #ffd700;
+      opacity: 0;
+      transition: opacity 0.3s;
+      pointer-events: none;
+    }
+    .vs-text.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <div id="player-ui" class="player-info active">
+      <div class="player-name">Tú</div>
+      <div class="player-hp"><span id="player-hp">30</span><span class="max">/30</span></div>
+    </div>
+    <div id="enemy-ui" class="player-info">
+      <div class="player-name">Enemigo</div>
+      <div class="player-hp"><span id="enemy-hp">30</span><span class="max">/30</span></div>
+    </div>
+  </div>
+  <div class="card-slot" id="slot-player">Tu carta</div>
+  <div class="card-slot" id="slot-enemy">Carta rival</div>
+  <div class="vs-text" id="vs-text">VS</div>
+  <div id="controls">
+    <button id="btn-draw" class="primary">Robar Carta</button>
+    <button id="btn-play" disabled>Jugar Carta</button>
+    <button id="btn-attack" disabled>Atacar</button>
+    <button id="btn-end" disabled>Terminar Turno</button>
+  </div>
+  <div id="log">¡Bienvenido al Duelo 3D! Pulsa "Robar Carta" para empezar.</div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // ========== ESCENA BÁSICA ==========
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d0d1a);
+    scene.fog = new THREE.FogExp2(0x0d0d1a, 0.008);
+
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.set(0, 8, 18);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.2;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.maxPolarAngle = Math.PI / 2 - 0.1;
+    controls.minDistance = 10;
+    controls.maxDistance = 30;
+    controls.target.set(0, 1.5, 0);
+
+    // ========== LUCES ==========
+    const ambient = new THREE.AmbientLight(0xffffff, 0.5);
+    scene.add(ambient);
+
+    const mainLight = new THREE.DirectionalLight(0xfff5e6, 1.5);
+    mainLight.position.set(10, 20, 10);
+    mainLight.castShadow = true;
+    mainLight.shadow.mapSize.set(2048, 2048);
+    mainLight.shadow.camera.near = 1;
+    mainLight.shadow.camera.far = 50;
+    mainLight.shadow.camera.left = -15;
+    mainLight.shadow.camera.right = 15;
+    mainLight.shadow.camera.top = 15;
+    mainLight.shadow.camera.bottom = -15;
+    mainLight.shadow.bias = -0.0005;
+    scene.add(mainLight);
+
+    const fillLight = new THREE.DirectionalLight(0x4466ff, 0.4);
+    fillLight.position.set(-10, 5, -10);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xff4444, 0.3);
+    rimLight.position.set(0, -5, -15);
+    scene.add(rimLight);
+
+    // ========== MESA ==========
+    const tableGeometry = new THREE.CylinderGeometry(8, 8, 0.4, 32);
+    const tableMaterial = new THREE.MeshStandardMaterial({
+      color: 0x1a3a2a,
+      roughness: 0.7,
+      metalness: 0.1
+    });
+    const table = new THREE.Mesh(tableGeometry, tableMaterial);
+    table.position.y = -0.2;
+    table.receiveShadow = true;
+    scene.add(table);
+
+    // Borde de la mesa
+    const rimGeometry = new THREE.TorusGeometry(8, 0.15, 8, 64);
+    const rimMaterial = new THREE.MeshStandardMaterial({ color: 0x2d5a3d, roughness: 0.5, metalness: 0.3 });
+    const rim = new THREE.Mesh(rimGeometry, rimMaterial);
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.y = 0;
+    scene.add(rim);
+
+    // Línea central
+    const lineGeometry = new THREE.RingGeometry(0.05, 8, 64);
+    const lineMaterial = new THREE.MeshBasicMaterial({ color: 0x448855, side: THREE.DoubleSide, transparent: true, opacity: 0.4 });
+    const line = new THREE.Mesh(lineGeometry, lineMaterial);
+    line.rotation.x = -Math.PI / 2;
+    line.position.y = 0.01;
+    scene.add(line);
+
+    // Zonas de juego
+    const zoneGeometry = new THREE.CircleGeometry(3, 32);
+    const zoneMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.1, side: THREE.DoubleSide });
+    const playerZone = new THREE.Mesh(zoneGeometry, zoneMaterial);
+    playerZone.rotation.x = -Math.PI / 2;
+    playerZone.position.set(0, 0.02, -5);
+    scene.add(playerZone);
+
+    const enemyZone = new THREE.Mesh(zoneGeometry, zoneMaterial);
+    enemyZone.rotation.x = -Math.PI / 2;
+    enemyZone.position.set(0, 0.02, 5);
+    scene.add(enemyZone);
+
+    // ========== PARTÍCULAS AMBIENTALES ==========
+    const particlesGeometry = new THREE.BufferGeometry();
+    const particlesCount = 500;
+    const posArray = new Float32Array(particlesCount * 3);
+    for (let i = 0; i < particlesCount * 3; i++) {
+      posArray[i] = (Math.random() - 0.5) * 40;
+    }
+    particlesGeometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+    const particlesMaterial = new THREE.PointsMaterial({
+      size: 0.08,
+      color: 0xffd700,
+      transparent: true,
+      opacity: 0.3,
+      blending: THREE.AdditiveBlending
+    });
+    const particles = new THREE.Points(particlesGeometry, particlesMaterial);
+    scene.add(particles);
+
+    // ========== LOOP ==========
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const delta = clock.getDelta();
+      controls.update();
+
+      // Animación de partículas
+      particles.rotation.y += delta * 0.02;
+      particles.rotation.x += delta * 0.01;
+
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // Resize
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    console.log('✅ Parte 1 completada: Escena base con mesa, luces y partículas');
+
+    // ========== PARTE 2: CARTAS 3D ==========
+    // Datos de cartas
+    const CARD_DATA = [
+      { id: 'dragon', name: 'Dragón de Fuego', hp: 8, atk: 6, cost: 5, type: 'bestiary', color: 0xff4400, desc: 'Vuela y quema todo a su paso' },
+      { id: 'knight', name: 'Caballero Plateado', hp: 6, atk: 5, cost: 4, type: 'human', color: 0xcccccc, desc: 'Protege a los suyos con honor' },
+      { id: 'wizard', name: 'Archimago Azul', hp: 4, atk: 7, cost: 5, type: 'human', color: 0x0088ff, desc: 'Domina la magia arcana' },
+      { id: 'golem', name: 'Golem de Piedra', hp: 10, atk: 4, cost: 5, type: 'construct', color: 0x888888, desc: 'Inmune al dolor, implacable' },
+      { id: 'assassin', name: 'Asesino Sombrío', hp: 3, atk: 8, cost: 4, type: 'human', color: 0x222222, desc: 'Golpea donde más duele' },
+      { id: 'healer', name: 'Sacerdotisa Luz', hp: 5, atk: 2, cost: 3, type: 'human', color: 0xffdd44, desc: 'Cura heridas con luz divina' },
+      { id: 'beast', name: 'Bestia Salvaje', hp: 7, atk: 6, cost: 4, type: 'bestiary', color: 0x884400, desc: 'Furia indomable de la naturaleza' },
+      { id: 'necromancer', name: 'Nigromante', hp: 4, atk: 6, cost: 4, type: 'undead', color: 0x440066, desc: 'Resucita a los caídos' },
+      { id: 'archer', name: 'Arquera Élite', hp: 4, atk: 5, cost: 3, type: 'human', color: 0x44aa44, desc: 'Nunca falla su objetivo' },
+      { id: 'elemental', name: 'Elemental de Agua', hp: 6, atk: 5, cost: 4, type: 'elemental', color: 0x00aaff, desc: 'Fluye y se adapta a todo' },
+    ];
+
+    // Clase Carta 3D
+    class Card3D {
+      constructor(data, owner = 'player') {
+        this.data = data;
+        this.owner = owner;
+        this.mesh = null;
+        this.isFaceUp = false;
+        this.isAnimating = false;
+        this.targetRotation = new THREE.Euler();
+        this.createMesh();
+      }
+
+      createMesh() {
+        const group = new THREE.Group();
+
+        // Dimensiones de carta (proporción estándar 2.5:3.5 ≈ 0.714)
+        const w = 1.2, h = 1.68, d = 0.04;
+        const radius = 0.08;
+
+        // Geometría con bordes redondeados (usando RoundedBoxGeometry simulado)
+        const shape = new THREE.Shape();
+        const r = radius;
+        shape.moveTo(-w/2 + r, -h/2);
+        shape.lineTo(w/2 - r, -h/2);
+        shape.quadraticCurveTo(w/2, -h/2, w/2, -h/2 + r);
+        shape.lineTo(w/2, h/2 - r);
+        shape.quadraticCurveTo(w/2, h/2, w/2 - r, h/2);
+        shape.lineTo(-w/2 + r, h/2);
+        shape.quadraticCurveTo(-w/2, h/2, -w/2, h/2 - r);
+        shape.lineTo(-w/2, -h/2 + r);
+        shape.quadraticCurveTo(-w/2, -h/2, -w/2 + r, -h/2);
+
+        const extrudeSettings = { depth: d, bevelEnabled: true, bevelSegments: 4, bevelSize: 0.02, bevelThickness: 0.02 };
+        const geom = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+        geom.center();
+
+        // Materiales
+        const matFace = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          roughness: 0.3,
+          metalness: 0.1,
+          side: THREE.DoubleSide
+        });
+        const matBack = new THREE.MeshStandardMaterial({
+          color: this.owner === 'player' ? 0x1a3a5c : 0x5c1a1a,
+          roughness: 0.4,
+          metalness: 0.2,
+          side: THREE.DoubleSide
+        });
+        const matEdge = new THREE.MeshStandardMaterial({
+          color: this.data.color,
+          roughness: 0.2,
+          metalness: 0.6
+        });
+
+        // Cara frontal (con textura procedimental)
+        const frontMesh = new THREE.Mesh(geom, [matEdge, matEdge, matFace, matFace, matFace, matFace]);
+        frontMesh.castShadow = true;
+        frontMesh.receiveShadow = true;
+        group.add(frontMesh);
+
+        // Cara trasera
+        const backMesh = new THREE.Mesh(geom, [matEdge, matEdge, matBack, matBack, matBack, matBack]);
+        backMesh.castShadow = true;
+        backMesh.receiveShadow = true;
+        backMesh.rotation.y = Math.PI;
+        group.add(backMesh);
+
+        // Añadir detalles visuales a la cara frontal
+        this.addCardDetails(frontMesh, w, h);
+
+        this.mesh = group;
+        this.frontMesh = frontMesh;
+        this.backMesh = backMesh;
+        this.mesh.userData.card = this;
+      }
+
+      addCardDetails(mesh, w, h) {
+        // Crear canvas para textura de la carta
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 720;
+        const ctx = canvas.getContext('2d');
+
+        // Fondo gradiente
+        const grad = ctx.createLinearGradient(0, 0, 0, 720);
+        grad.addColorStop(0, '#1a1a2e');
+        grad.addColorStop(0.5, '#16213e');
+        grad.addColorStop(1, '#0f0f1a');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 512, 720);
+
+        // Borde colorido
+        ctx.strokeStyle = '#' + this.data.color.toString(16).padStart(6, '0');
+        ctx.lineWidth = 8;
+        ctx.strokeRect(4, 4, 504, 712);
+
+        // Nombre
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 36px Segoe UI';
+        ctx.textAlign = 'center';
+        ctx.fillText(this.data.name, 256, 60);
+
+        // Tipo
+        ctx.fillStyle = '#' + this.data.color.toString(16).padStart(6, '0');
+        ctx.font = '20px Segoe UI';
+        ctx.fillText(this.data.type.toUpperCase(), 256, 95);
+
+        // Stats - ATK/HP
+        const statY = 620;
+        // ATK
+        ctx.fillStyle = '#ff4444';
+        ctx.beginPath();
+        ctx.arc(130, statY, 30, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 28px Segoe UI';
+        ctx.fillText(this.data.atk.toString(), 130, statY + 10);
+        ctx.font = '14px Segoe UI';
+        ctx.fillText('ATK', 130, statY + 35);
+
+        // HP
+        ctx.fillStyle = '#44ff44';
+        ctx.beginPath();
+        ctx.arc(382, statY, 30, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 28px Segoe UI';
+        ctx.fillText(this.data.hp.toString(), 382, statY + 10);
+        ctx.font = '14px Segoe UI';
+        ctx.fillText('HP', 382, statY + 35);
+
+        // Coste de maná
+        ctx.fillStyle = '#4488ff';
+        ctx.beginPath();
+        ctx.arc(256, 150, 35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 40px Segoe UI';
+        ctx.fillText(this.data.cost.toString(), 256, 162);
+
+        // Descripción
+        ctx.fillStyle = '#ccc';
+        ctx.font = '18px Segoe UI';
+        const words = this.data.desc.split(' ');
+        let line = '';
+        let y = 220;
+        for (const word of words) {
+          const testLine = line + word + ' ';
+          const metrics = ctx.measureText(testLine);
+          if (metrics.width > 420 && line !== '') {
+            ctx.fillText(line, 256, y);
+            line = word + ' ';
+            y += 28;
+          } else {
+            line = testLine;
+          }
+        }
+        ctx.fillText(line, 256, y);
+
+        // Aplicar textura
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.needsUpdate = true;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        mesh.material[4].map = texture; // Cara frontal
+        mesh.material[4].needsUpdate = true;
+        mesh.material[5].map = texture; // Cara trasera (también)
+        mesh.material[5].needsUpdate = true;
+      }
+
+      flip(faceUp = true, duration = 0.6) {
+        if (this.isAnimating) return Promise.resolve();
+        this.isAnimating = true;
+        this.isFaceUp = faceUp;
+
+        return new Promise(resolve => {
+          const startRot = this.mesh.rotation.y;
+          const endRot = faceUp ? 0 : Math.PI;
+          const startTime = performance.now() / 1000;
+
+          const animateFlip = () => {
+            const elapsed = performance.now() / 1000 - startTime;
+            const progress = Math.min(elapsed / duration, 1);
+            // Easing: easeOutBack
+            const eased = 1 - Math.pow(1 - progress, 3);
+            this.mesh.rotation.y = THREE.MathUtils.lerp(startRot, endRot, eased);
+
+            // Levantar ligeramente la carta al voltear
+            const lift = Math.sin(progress * Math.PI) * 0.5;
+            this.mesh.position.y = lift;
+
+            if (progress < 1) {
+              requestAnimationFrame(animateFlip);
+            } else {
+              this.mesh.position.y = 0;
+              this.isAnimating = false;
+              resolve();
+            }
+          };
+          animateFlip();
+        });
+      }
+
+      moveTo(position, rotation = new THREE.Euler(), duration = 0.5) {
+        return new Promise(resolve => {
+          const startPos = this.mesh.position.clone();
+          const startRot = this.mesh.rotation.clone();
+          const startTime = performance.now() / 1000;
+
+          const animateMove = () => {
+            const elapsed = performance.now() / 1000 - startTime;
+            const progress = Math.min(elapsed / duration, 1);
+            const eased = 1 - Math.pow(1 - progress, 3);
+
+            this.mesh.position.lerpVectors(startPos, position, eased);
+            this.mesh.rotation.x = THREE.MathUtils.lerp(startRot.x, rotation.x, eased);
+            this.mesh.rotation.y = THREE.MathUtils.lerp(startRot.y, rotation.y, eased);
+            this.mesh.rotation.z = THREE.MathUtils.lerp(startRot.z, rotation.z, eased);
+
+            if (progress < 1) {
+              requestAnimationFrame(animateMove);
+            } else {
+              resolve();
+            }
+          };
+          animateMove();
+        });
+      }
+
+      attack(targetCard, duration = 0.4) {
+        return new Promise(async resolve => {
+          const originalPos = this.mesh.position.clone();
+          const targetPos = targetCard.mesh.position.clone();
+          const midPoint = new THREE.Vector3().lerpVectors(originalPos, targetPos, 0.5);
+          midPoint.y += 2;
+
+          // Ir al punto medio
+          await this.moveTo(midPoint, new THREE.Euler(-0.3, 0, 0), duration / 2);
+          // Golpear
+          await this.moveTo(targetPos.clone().add(new THREE.Vector3(0, 0.5, -1)), new THREE.Euler(-0.5, 0, 0.1), duration / 4);
+          // Volver
+          await this.moveTo(originalPos, new THREE.Euler(0, 0, 0), duration / 4);
+          resolve();
+        });
+      }
+
+      takeDamage(amount) {
+        // Efecto visual de daño
+        const originalColor = this.frontMesh.material[4].emissive?.clone() || new THREE.Color(0x000000);
+        this.frontMesh.material[4].emissive = new THREE.Color(0xff0000);
+        this.frontMesh.material[4].emissiveIntensity = 1;
+
+        setTimeout(() => {
+          this.frontMesh.material[4].emissive = originalColor;
+          this.frontMesh.material[4].emissiveIntensity = 0;
+        }, 300);
+      }
+
+      destroy(duration = 0.5) {
+        return new Promise(resolve => {
+          const startScale = this.mesh.scale.clone();
+          const startTime = performance.now() / 1000;
+
+          const animateDestroy = () => {
+            const elapsed = performance.now() / 1000 - startTime;
+            const progress = Math.min(elapsed / duration, 1);
+            const eased = progress * progress;
+
+            this.mesh.scale.lerpVectors(startScale, new THREE.Vector3(0.01, 0.01, 0.01), eased);
+            this.mesh.rotation.z += 0.1;
+            this.mesh.position.y -= 0.05;
+
+            if (progress < 1) {
+              requestAnimationFrame(animateDestroy);
+            } else {
+              scene.remove(this.mesh);
+              resolve();
+            }
+          };
+          animateDestroy();
+        });
+      }
+    }
+
+    // Sistema de Mazo y Mano
+    class Deck {
+      constructor(owner) {
+        this.owner = owner;
+        this.cards = [];
+        this.hand = [];
+        this.field = [];
+        this.graveyard = [];
+        this.mana = 0;
+        this.maxMana = 0;
+        this.createDeck();
+      }
+
+      createDeck() {
+        // Barajar y crear 20 cartas (2 copias de cada una)
+        const deckData = [...CARD_DATA, ...CARD_DATA];
+        for (let i = deckData.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [deckData[i], deckData[j]] = [deckData[j], deckData[i]];
+        }
+        this.cards = deckData.map(d => new Card3D(d, this.owner));
+      }
+
+      draw(count = 1) {
+        const drawn = [];
+        for (let i = 0; i < count && this.cards.length > 0; i++) {
+          const card = this.cards.pop();
+          this.hand.push(card);
+          drawn.push(card);
+        }
+        return drawn;
+      }
+
+      playCard(cardIndex, position) {
+        if (cardIndex < 0 || cardIndex >= this.hand.length) return null;
+        const card = this.hand.splice(cardIndex, 1)[0];
+        this.field.push(card);
+        return card;
+      }
+
+      startTurn(turnNumber) {
+        this.maxMana = Math.min(turnNumber, 10);
+        this.mana = this.maxMana;
+      }
+    }
+
+    // Instanciar mazos
+    const playerDeck = new Deck('player');
+    const enemyDeck = new Deck('enemy');
+
+    // Robar cartas iniciales
+    playerDeck.draw(3);
+    enemyDeck.draw(3);
+
+    console.log('✅ Parte 2 completada: Cartas 3D, volteo, mazos y manos');
+
+    // ========== PARTE 3: LÓGICA DE JUEGO ==========
+    // Estado del juego
+    const gameState = {
+      phase: 'waiting', // waiting, playerTurn, enemyTurn, combat, gameOver
+      turn: 1,
+      selectedCardIndex: -1,
+      selectedFieldIndex: -1,
+      attackingCard: null,
+      targetCard: null,
+      playerHP: 30,
+      enemyHP: 30,
+      log: []
+    };
+
+    // Elementos UI
+    const btnDraw = document.getElementById('btn-draw');
+    const btnPlay = document.getElementById('btn-play');
+    const btnAttack = document.getElementById('btn-attack');
+    const btnEnd = document.getElementById('btn-end');
+    const logEl = document.getElementById('log');
+    const playerUI = document.getElementById('player-ui');
+    const enemyUI = document.getElementById('enemy-ui');
+    const vsText = document.getElementById('vs-text');
+    const playerHPEl = document.getElementById('player-hp');
+    const enemyHPEl = document.getElementById('enemy-hp');
+
+    function addLog(msg) {
+      gameState.log.unshift(msg);
+      if (gameState.log.length > 10) gameState.log.pop();
+      logEl.textContent = gameState.log.join(' | ');
+    }
+
+    function updateUI() {
+      playerHPEl.textContent = gameState.playerHP;
+      enemyHPEl.textContent = gameState.enemyHP;
+      btnDraw.disabled = gameState.phase !== 'playerTurn' || playerDeck.mana <= 0;
+      btnPlay.disabled = gameState.phase !== 'playerTurn' || gameState.selectedCardIndex === -1 ||
+                         playerDeck.mana < playerDeck.hand[gameState.selectedCardIndex]?.data.cost;
+      btnAttack.disabled = gameState.phase !== 'playerTurn' || gameState.selectedFieldIndex === -1 ||
+                           playerDeck.field[gameState.selectedFieldIndex]?.hasAttacked;
+      btnEnd.disabled = gameState.phase !== 'playerTurn';
+    }
+
+    function updateHandDisplay() {
+      // Posicionar cartas en mano (debajo de la mesa, centradas)
+      const handCards = playerDeck.hand;
+      const spacing = 1.5;
+      const startX = -(handCards.length - 1) * spacing / 2;
+
+      handCards.forEach((card, i) => {
+        const targetPos = new THREE.Vector3(startX + i * spacing, 0.5, -7);
+        const targetRot = new THREE.Euler(-Math.PI / 2, 0, 0);
+        if (!card.isAnimating) {
+          card.moveTo(targetPos, targetRot, 0.3);
+        }
+        // Resaltar seleccionada
+        if (i === gameState.selectedCardIndex) {
+          card.mesh.position.y = 1.5;
+          card.frontMesh.material[4].emissive = new THREE.Color(0xffff00);
+          card.frontMesh.material[4].emissiveIntensity = 0.5;
+        } else {
+          card.frontMesh.material[4].emissiveIntensity = 0;
+        }
+      });
+    }
+
+    function updateFieldDisplay() {
+      // Cartas del jugador en campo
+      const fieldCards = playerDeck.field;
+      const spacing = 2.8;
+      const startX = -(fieldCards.length - 1) * spacing / 2;
+
+      fieldCards.forEach((card, i) => {
+        const targetPos = new THREE.Vector3(startX + i * spacing, 0.5, -3);
+        const targetRot = new THREE.Euler(0, 0, 0);
+        if (!card.isAnimating) {
+          card.moveTo(targetPos, targetRot, 0.3);
+        }
+        // Resaltar seleccionada para ataque
+        if (i === gameState.selectedFieldIndex && !card.hasAttacked) {
+          card.mesh.position.y = 1.2;
+        } else if (!card.hasAttacked) {
+          card.mesh.position.y = 0.5;
+        } else {
+          card.mesh.position.y = 0.3;
+          // Oscurecer carta que ya atacó
+          card.frontMesh.material[4].emissive = new THREE.Color(0x333333);
+          card.frontMesh.material[4].emissiveIntensity = 0.3;
+        }
+      });
+
+      // Cartas del enemigo en campo
+      const enemyField = enemyDeck.field;
+      const enemySpacing = 2.8;
+      const enemyStartX = -(enemyField.length - 1) * enemySpacing / 2;
+
+      enemyField.forEach((card, i) => {
+        const targetPos = new THREE.Vector3(enemyStartX + i * enemySpacing, 0.5, 3);
+        const targetRot = new THREE.Euler(0, Math.PI, 0);
+        if (!card.isAnimating) {
+          card.moveTo(targetPos, targetRot, 0.3);
+        }
+      });
+    }
+
+    // Raycaster para clicks
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+
+    function onMouseMove(event) {
+      mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+    }
+    window.addEventListener('mousemove', onMouseMove);
+
+    function onClick(event) {
+      if (gameState.phase !== 'playerTurn') return;
+
+      raycaster.setFromCamera(mouse, camera);
+      const cardMeshes = [];
+      playerDeck.hand.forEach(c => cardMeshes.push(c.frontMesh, c.backMesh));
+      playerDeck.field.forEach(c => cardMeshes.push(c.frontMesh, c.backMesh));
+      enemyDeck.field.forEach(c => cardMeshes.push(c.frontMesh, c.backMesh));
+
+      const intersects = raycaster.intersectObjects(cardMeshes);
+      if (intersects.length > 0) {
+        const card = intersects[0].object.userData.card;
+        if (!card) return;
+
+        // Click en mano del jugador
+        const handIndex = playerDeck.hand.indexOf(card);
+        if (handIndex !== -1) {
+          gameState.selectedCardIndex = handIndex;
+          gameState.selectedFieldIndex = -1;
+          addLog(`Seleccionaste: ${card.data.name} (Coste: ${card.data.cost})`);
+          updateUI();
+          return;
+        }
+
+        // Click en campo del jugador (seleccionar para atacar)
+        const fieldIndex = playerDeck.field.indexOf(card);
+        if (fieldIndex !== -1 && !card.hasAttacked) {
+          gameState.selectedFieldIndex = fieldIndex;
+          gameState.selectedCardIndex = -1;
+          addLog(`${card.data.name} prepara su ataque (ATK: ${card.data.atk})`);
+          updateUI();
+          return;
+        }
+
+        // Click en carta enemiga (objetivo de ataque)
+        const enemyIndex = enemyDeck.field.indexOf(card);
+        if (enemyIndex !== -1 && gameState.selectedFieldIndex !== -1) {
+          const attacker = playerDeck.field[gameState.selectedFieldIndex];
+          if (attacker && !attacker.hasAttacked) {
+            resolveCombat(attacker, card);
+          }
+          return;
+        }
+      } else {
+        // Click en vacío - deseleccionar
+        gameState.selectedCardIndex = -1;
+        gameState.selectedFieldIndex = -1;
+        updateUI();
+      }
+    }
+    window.addEventListener('click', onClick);
+
+    // Botones
+    btnDraw.addEventListener('click', async () => {
+      if (gameState.phase !== 'playerTurn' || playerDeck.mana <= 0) return;
+      playerDeck.mana--;
+      const drawn = playerDeck.draw(1);
+      if (drawn.length > 0) {
+        const card = drawn[0];
+        scene.add(card.mesh);
+        card.mesh.position.set(0, 5, -10);
+        card.mesh.rotation.x = -Math.PI / 2;
+        await card.flip(true, 0.5);
+        await card.moveTo(new THREE.Vector3(0, 0.5, -7), new THREE.Euler(-Math.PI / 2, 0, 0), 0.4);
+        addLog(`Robaste: ${card.data.name}`);
+      }
+      updateUI();
+    });
+
+    btnPlay.addEventListener('click', async () => {
+      if (gameState.phase !== 'playerTurn' || gameState.selectedCardIndex === -1) return;
+      const card = playerDeck.hand[gameState.selectedCardIndex];
+      const cost = card.data.cost;
+      if (playerDeck.mana < cost) return;
+
+      playerDeck.mana -= cost;
+      const played = playerDeck.playCard(gameState.selectedCardIndex);
+      if (played) {
+        scene.add(played.mesh);
+        played.mesh.position.set(0, 5, -10);
+        played.mesh.rotation.x = -Math.PI / 2;
+        await played.flip(true, 0.5);
+        addLog(`Jugaste: ${played.data.name} (Mana: -${cost})`);
+        gameState.selectedCardIndex = -1;
+      }
+      updateUI();
+    });
+
+    btnAttack.addEventListener('click', () => {
+      if (gameState.phase !== 'playerTurn' || gameState.selectedFieldIndex === -1) return;
+      addLog(`Selecciona un objetivo enemigo para atacar con ${playerDeck.field[gameState.selectedFieldIndex].data.name}`);
+      vsText.classList.add('show');
+    });
+
+    btnEnd.addEventListener('click', async () => {
+      if (gameState.phase !== 'playerTurn') return;
+      gameState.phase = 'enemyTurn';
+      vsText.classList.remove('show');
+      playerUI.classList.remove('active');
+      enemyUI.classList.add('active');
+      addLog('--- Turno del Enemigo ---');
+      await enemyTurn();
+    });
+
+    async function resolveCombat(attacker, defender) {
+      gameState.phase = 'combat';
+      btnAttack.disabled = true;
+      btnEnd.disabled = true;
+      vsText.classList.remove('show');
+
+      addLog(`⚔️ ${attacker.data.name} ataca a ${defender.data.name}!`);
+
+      // Animación de ataque
+      await attacker.attack(defender);
+
+      // Daño
+      defender.data.hp -= attacker.data.atk;
+      attacker.data.hp -= defender.data.atk; // Contragolpe
+      defender.takeDamage(attacker.data.atk);
+      attacker.takeDamage(defender.data.atk);
+
+      addLog(`💥 ${defender.data.name} recibe ${attacker.data.atk} daño (HP: ${Math.max(0, defender.data.hp)})`);
+      addLog(`💥 ${attacker.data.name} recibe ${defender.data.atk} daño (HP: ${Math.max(0, attacker.data.hp)})`);
+
+      attacker.hasAttacked = true;
+
+      // Verificar muertes
+      if (defender.data.hp <= 0) {
+        addLog(`💀 ${defender.data.name} ha sido destruido!`);
+        const idx = enemyDeck.field.indexOf(defender);
+        if (idx !== -1) enemyDeck.field.splice(idx, 1);
+        await defender.destroy();
+      }
+      if (attacker.data.hp <= 0) {
+        addLog(`💀 ${attacker.data.name} ha sido destruido!`);
+        const idx = playerDeck.field.indexOf(attacker);
+        if (idx !== -1) playerDeck.field.splice(idx, 1);
+        await attacker.destroy();
+      }
+
+      gameState.selectedFieldIndex = -1;
+      gameState.phase = 'playerTurn';
+      updateUI();
+    }
+
+    // IA Enemiga simple
+    async function enemyTurn() {
+      await new Promise(r => setTimeout(r, 500));
+
+      // Robar carta
+      if (enemyDeck.cards.length > 0 && enemyDeck.mana > 0) {
+        enemyDeck.mana--;
+        const drawn = enemyDeck.draw(1);
+        if (drawn.length > 0) {
+          const card = drawn[0];
+          scene.add(card.mesh);
+          card.mesh.position.set(0, 5, 10);
+          card.mesh.rotation.x = -Math.PI / 2;
+          card.mesh.rotation.y = Math.PI;
+          await card.flip(true, 0.5);
+          await card.moveTo(new THREE.Vector3(0, 0.5, 7), new THREE.Euler(-Math.PI / 2, Math.PI, 0), 0.4);
+          addLog(`Enemigo roba una carta`);
+        }
+      }
+
+      // Jugar carta si puede
+      const playable = enemyDeck.hand
+        .map((c, i) => ({ card: c, index: i }))
+        .filter(({ card }) => card.data.cost <= enemyDeck.mana);
+      if (playable.length > 0 && enemyDeck.field.length < 5) {
+        const { card, index } = playable[Math.floor(Math.random() * playable.length)];
+        enemyDeck.mana -= card.data.cost;
+        const played = enemyDeck.playCard(index);
+        if (played) {
+          scene.add(played.mesh);
+          played.mesh.position.set(0, 5, 10);
+          played.mesh.rotation.x = -Math.PI / 2;
+          played.mesh.rotation.y = Math.PI;
+          await played.flip(true, 0.5);
+          addLog(`Enemigo juega: ${played.data.name}`);
+        }
+      }
+
+      // Atacar con cartas en campo
+      for (const attacker of enemyDeck.field) {
+        if (attacker.hasAttacked) continue;
+        if (playerDeck.field.length > 0) {
+          // Atacar carta enemiga aleatoria
+          const target = playerDeck.field[Math.floor(Math.random() * playerDeck.field.length)];
+          await resolveEnemyCombat(attacker, target);
+        } else {
+          // Ataque directo al jugador
+          await enemyDirectAttack(attacker);
+        }
+      }
+
+      // Verificar fin de juego
+      if (gameState.playerHP <= 0 || gameState.enemyHP <= 0) {
+        endGame();
+        return;
+      }
+
+      // Siguiente turno
+      gameState.turn++;
+      gameState.phase = 'playerTurn';
+      playerDeck.startTurn(gameState.turn);
+      enemyDeck.startTurn(gameState.turn);
+      playerUI.classList.add('active');
+      enemyUI.classList.remove('active');
+      addLog(`--- Turno ${gameState.turn} (Tu turno) --- Mana: ${playerDeck.mana}/${playerDeck.maxMana}`);
+      updateUI();
+    }
+
+    async function resolveEnemyCombat(attacker, defender) {
+      addLog(`⚔️ ${attacker.data.name} ataca a ${defender.data.name}!`);
+      await attacker.attack(defender);
+
+      defender.data.hp -= attacker.data.atk;
+      attacker.data.hp -= defender.data.atk;
+      defender.takeDamage(attacker.data.atk);
+      attacker.takeDamage(defender.data.atk);
+
+      addLog(`💥 ${defender.data.name} recibe ${attacker.data.atk} daño`);
+      addLog(`💥 ${attacker.data.name} recibe ${defender.data.atk} daño`);
+
+      attacker.hasAttacked = true;
+
+      if (defender.data.hp <= 0) {
+        addLog(`💀 ${defender.data.name} destruido!`);
+        const idx = playerDeck.field.indexOf(defender);
+        if (idx !== -1) playerDeck.field.splice(idx, 1);
+        await defender.destroy();
+      }
+      if (attacker.data.hp <= 0) {
+        addLog(`💀 ${attacker.data.name} destruido!`);
+        const idx = enemyDeck.field.indexOf(attacker);
+        if (idx !== -1) enemyDeck.field.splice(idx, 1);
+        await attacker.destroy();
+      }
+    }
+
+    async function enemyDirectAttack(attacker) {
+      addLog(`🎯 ${attacker.data.name} ataca directamente!`);
+      const originalPos = attacker.mesh.position.clone();
+      const targetPos = new THREE.Vector3(0, 1, -8);
+
+      await attacker.moveTo(targetPos, new THREE.Euler(-0.3, 0, 0), 0.3);
+      await attacker.moveTo(originalPos, new THREE.Euler(0, Math.PI, 0), 0.3);
+
+      gameState.playerHP -= attacker.data.atk;
+      playerHPEl.textContent = gameState.playerHP;
+      addLog(`💔 Recibes ${attacker.data.atk} daño directo! (HP: ${gameState.playerHP})`);
+
+      attacker.hasAttacked = true;
+
+      if (gameState.playerHP <= 0) {
+        endGame();
+      }
+    }
+
+    function endGame() {
+      gameState.phase = 'gameOver';
+      const winner = gameState.playerHP > 0 ? '¡VICTORIA! 🏆' : 'DERROTA 💀';
+      addLog(`=== ${winner} ===`);
+      btnDraw.disabled = btnPlay.disabled = btnAttack.disabled = btnEnd.disabled = true;
+      vsText.classList.remove('show');
+    }
+
+    // Inicializar juego
+    playerDeck.startTurn(1);
+    enemyDeck.startTurn(1);
+    addLog(`--- Turno 1 (Tu turno) --- Mana: ${playerDeck.mana}/${playerDeck.maxMana}`);
+    updateUI();
+
+    // Loop de actualización visual
+    const originalAnimate = animate;
+    animate = function() {
+      requestAnimationFrame(animate);
+      const delta = clock.getDelta();
+      controls.update();
+
+      particles.rotation.y += delta * 0.02;
+      particles.rotation.x += delta * 0.01;
+
+      updateHandDisplay();
+      updateFieldDisplay();
+
+      renderer.render(scene, camera);
+    };
+
+    console.log('✅ Parte 3 completada: Lógica de juego, UI, turnos, combate, IA');
+  </script>
+</body>
+</html>
